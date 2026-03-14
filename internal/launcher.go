@@ -4,6 +4,7 @@ import (
 	"context"
 	"github.com/risy007/kmyh-config"
 	"github.com/risy007/yh-msg-gateway/internal/channelmapper"
+	channelmapperServer "github.com/risy007/yh-msg-gateway/internal/channelmapper/server"
 	"github.com/risy007/yh-msg-gateway/internal/dify"
 	"github.com/risy007/yh-msg-gateway/internal/feishu"
 	"github.com/risy007/yh-msg-gateway/internal/fuiou"
@@ -30,7 +31,8 @@ var Module = fx.Options(
 	fuiou.Module,
 	qqbot.Module,
 	feishu.Module,
-	channelmapper.Module,
+	channelmapper.Module,       // ChannelMapper 客户端
+	channelmapperServer.Module, // ChannelMapper 服务端
 	middlewares.Module,
 	routes.Module,
 	fx.Invoke(launcher),

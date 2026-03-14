@@ -1,16 +1,11 @@
 package channelmapper
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
-	"strings"
-	"sync"
 	"time"
 
-	"github.com/allegro/bigcache/v3"
 	"github.com/nats-io/nats.go"
-	"github.com/nats-io/nats.go/micro"
 	"github.com/risy007/yh-msg-gateway/internal/channelmapper/model"
 	"go.uber.org/fx"
 	"go.uber.org/zap"
@@ -20,258 +15,225 @@ type (
 	channelMapperInParams struct {
 		fx.In
 		Logger *zap.Logger
-		Ctx    context.Context
 		NC     *nats.Conn
 	}
 
-	// ChannelMapper 渠道用户映射服务
+	// ChannelMapper 渠道用户映射客户端
+	// 通过 NATS 调用远程服务，不本地存储数据
 	ChannelMapper struct {
-		mu    sync.RWMutex
-		log   *zap.Logger
-		ctx   context.Context
-		nc    *nats.Conn
-		cache *bigcache.BigCache
-		// 内存存储，实际生产环境应该使用数据库
-		mappings map[string]*model.UserMapping // key: channel:channel_user_id
-		micro    micro.Service
+		log           *zap.Logger
+		nc            *nats.Conn
+		subjectPrefix string
+		timeout       time.Duration
 	}
 )
 
-// NewChannelMapper 创建渠道映射服务
+// NewChannelMapper 创建 ChannelMapper 客户端
 func NewChannelMapper(in channelMapperInParams) (*ChannelMapper, error) {
 	log := in.Logger.With(zap.Namespace("[ChannelMapper]"))
 
-	// 初始化缓存
-	cacheCfg := bigcache.DefaultConfig(30 * time.Minute)
-	cache, err := bigcache.New(in.Ctx, cacheCfg)
-	if err != nil {
-		return nil, fmt.Errorf("初始化缓存失败: %w", err)
-	}
-
 	mapper := &ChannelMapper{
-		log:      log,
-		ctx:      in.Ctx,
-		nc:       in.NC,
-		cache:    cache,
-		mappings: make(map[string]*model.UserMapping),
+		log:           log,
+		nc:            in.NC,
+		subjectPrefix: "channelmapper",
+		timeout:       5 * time.Second,
 	}
 
-	log.Info("ChannelMapper 服务初始化完成")
+	log.Info("ChannelMapper 客户端初始化完成")
 	return mapper, nil
 }
 
-// Start 启动服务
+// Start 启动客户端（验证连接）
 func (cm *ChannelMapper) Start() error {
-	cm.log.Info("启动 ChannelMapper 服务")
+	cm.log.Info("启动 ChannelMapper 客户端")
 
-	// 注册 NATS micro 服务
-	if cm.nc != nil {
-		if err := cm.registerMicroService(); err != nil {
-			cm.log.Error("注册NATS micro服务失败", zap.Error(err))
-			return err
-		}
+	if cm.nc == nil {
+		return fmt.Errorf("NATS 连接未初始化")
 	}
 
+	// 验证远程服务是否可用（可选）
 	return nil
 }
 
-// Stop 停止服务
+// Stop 停止客户端
 func (cm *ChannelMapper) Stop() error {
-	cm.log.Info("停止 ChannelMapper 服务")
-	if cm.micro != nil {
-		return cm.micro.Stop()
-	}
+	cm.log.Info("停止 ChannelMapper 客户端")
 	return nil
 }
 
-// getKey 生成存储key
-func getKey(channel, channelUserID string) string {
-	return strings.ToLower(channel) + ":" + channelUserID
+// request 发送 NATS 请求
+func (cm *ChannelMapper) request(subject string, requestData interface{}, response interface{}) error {
+	if cm.nc == nil {
+		return fmt.Errorf("NATS 连接未初始化")
+	}
+
+	data, err := json.Marshal(requestData)
+	if err != nil {
+		return fmt.Errorf("序列化请求失败: %w", err)
+	}
+
+	msg, err := cm.nc.Request(subject, data, cm.timeout)
+	if err != nil {
+		return fmt.Errorf("NATS 请求失败: %w", err)
+	}
+
+	if err := json.Unmarshal(msg.Data, response); err != nil {
+		return fmt.Errorf("解析响应失败: %w", err)
+	}
+
+	return nil
 }
 
 // Lookup 查询用户映射
 func (cm *ChannelMapper) Lookup(channel, channelUserID string) (*model.UserMapping, bool) {
-	key := getKey(channel, channelUserID)
-
-	// 先查缓存
-	if data, err := cm.cache.Get(key); err == nil {
-		var mapping model.UserMapping
-		if err := json.Unmarshal(data, &mapping); err == nil {
-			cm.log.Debug("从缓存找到用户映射",
-				zap.String("channel", channel),
-				zap.String("channel_user_id", channelUserID))
-			return &mapping, true
-		}
+	request := model.LookupRequest{
+		Channel:       channel,
+		ChannelUserID: channelUserID,
 	}
 
-	// 查内存
-	cm.mu.RLock()
-	mapping, exists := cm.mappings[key]
-	cm.mu.RUnlock()
-
-	if exists {
-		// 写入缓存
-		if data, err := json.Marshal(mapping); err == nil {
-			cm.cache.Set(key, data)
-		}
-		return mapping, true
+	var response model.LookupResponse
+	if err := cm.request(cm.subjectPrefix+".user.lookup", request, &response); err != nil {
+		cm.log.Error("查询用户映射失败", zap.Error(err))
+		return nil, false
 	}
 
-	return nil, false
+	if !response.Found {
+		return nil, false
+	}
+
+	return response.Mapping, true
 }
 
 // Bind 绑定用户映射
 func (cm *ChannelMapper) Bind(systemUserID, channel, channelUserID string, metadata map[string]string) error {
-	key := getKey(channel, channelUserID)
-
-	mapping := &model.UserMapping{
+	request := model.BindRequest{
 		SystemUserID:  systemUserID,
 		Channel:       channel,
 		ChannelUserID: channelUserID,
-		CreatedAt:     time.Now(),
-		UpdatedAt:     time.Now(),
 		Metadata:      metadata,
 	}
 
-	cm.mu.Lock()
-	cm.mappings[key] = mapping
-	cm.mu.Unlock()
-
-	// 写入缓存
-	if data, err := json.Marshal(mapping); err == nil {
-		cm.cache.Set(key, data)
+	var response model.BindResponse
+	if err := cm.request(cm.subjectPrefix+".user.bind", request, &response); err != nil {
+		return fmt.Errorf("绑定用户映射失败: %w", err)
 	}
 
-	cm.log.Info("绑定用户映射成功",
-		zap.String("system_user_id", systemUserID),
-		zap.String("channel", channel),
-		zap.String("channel_user_id", channelUserID))
+	if !response.Success {
+		return fmt.Errorf("绑定失败: %s", response.Message)
+	}
 
 	return nil
 }
 
 // Unbind 解绑用户映射
 func (cm *ChannelMapper) Unbind(channel, channelUserID string) error {
-	key := getKey(channel, channelUserID)
+	request := model.UnbindRequest{
+		Channel:       channel,
+		ChannelUserID: channelUserID,
+	}
 
-	cm.mu.Lock()
-	delete(cm.mappings, key)
-	cm.mu.Unlock()
+	var response model.UnbindResponse
+	if err := cm.request(cm.subjectPrefix+".user.unbind", request, &response); err != nil {
+		return fmt.Errorf("解绑用户映射失败: %w", err)
+	}
 
-	// 删除缓存
-	cm.cache.Delete(key)
-
-	cm.log.Info("解绑用户映射成功",
-		zap.String("channel", channel),
-		zap.String("channel_user_id", channelUserID))
+	if !response.Success {
+		return fmt.Errorf("解绑失败: %s", response.Message)
+	}
 
 	return nil
 }
 
 // ListBySystemUserID 根据系统用户ID列出所有映射
 func (cm *ChannelMapper) ListBySystemUserID(systemUserID string) []model.UserMapping {
-	cm.mu.RLock()
-	defer cm.mu.RUnlock()
-
-	var result []model.UserMapping
-	for _, mapping := range cm.mappings {
-		if mapping.SystemUserID == systemUserID {
-			result = append(result, *mapping)
-		}
+	request := model.ListMappingsRequest{
+		SystemUserID: systemUserID,
 	}
-	return result
+
+	var response model.ListMappingsResponse
+	if err := cm.request(cm.subjectPrefix+".user.list", request, &response); err != nil {
+		cm.log.Error("列出用户映射失败", zap.Error(err))
+		return nil
+	}
+
+	return response.Mappings
 }
 
 // ListByChannel 根据渠道列出映射
 func (cm *ChannelMapper) ListByChannel(channel string, page, pageSize int) ([]model.UserMapping, int) {
-	cm.mu.RLock()
-	defer cm.mu.RUnlock()
-
-	var allMappings []model.UserMapping
-	for _, mapping := range cm.mappings {
-		if mapping.Channel == channel {
-			allMappings = append(allMappings, *mapping)
-		}
+	request := model.ListMappingsRequest{
+		Channel:  channel,
+		Page:     page,
+		PageSize: pageSize,
 	}
 
-	total := len(allMappings)
-
-	// 分页
-	if page < 1 {
-		page = 1
-	}
-	if pageSize < 1 {
-		pageSize = 20
-	}
-	start := (page - 1) * pageSize
-	end := start + pageSize
-
-	if start >= total {
-		return []model.UserMapping{}, total
-	}
-	if end > total {
-		end = total
+	var response model.ListMappingsResponse
+	if err := cm.request(cm.subjectPrefix+".user.list", request, &response); err != nil {
+		cm.log.Error("列出用户映射失败", zap.Error(err))
+		return nil, 0
 	}
 
-	return allMappings[start:end], total
+	return response.Mappings, response.Total
 }
 
 // GetOrCreateSystemUserID 获取或创建系统用户ID
 func (cm *ChannelMapper) GetOrCreateSystemUserID(channel, channelUserID string) string {
-	mapping, exists := cm.Lookup(channel, channelUserID)
-	if exists {
-		return mapping.SystemUserID
+	request := struct {
+		Channel       string `json:"channel"`
+		ChannelUserID string `json:"channel_user_id"`
+	}{
+		Channel:       channel,
+		ChannelUserID: channelUserID,
 	}
 
-	// 创建新的系统用户ID
-	newSystemUserID := fmt.Sprintf("%s_%s_%d", channel, channelUserID, time.Now().Unix())
-	cm.Bind(newSystemUserID, channel, channelUserID, nil)
+	var response struct {
+		SystemUserID string `json:"system_user_id"`
+	}
 
-	return newSystemUserID
+	if err := cm.request(cm.subjectPrefix+".user.get_or_create", request, &response); err != nil {
+		cm.log.Error("获取或创建系统用户ID失败", zap.Error(err))
+		// 返回一个临时ID
+		return fmt.Sprintf("%s_%s_%d", channel, channelUserID, time.Now().Unix())
+	}
+
+	return response.SystemUserID
 }
 
 // GetOpenClawBotID 获取用户的 OpenClaw Bot ID
 func (cm *ChannelMapper) GetOpenClawBotID(channel, channelUserID string) (string, bool) {
-	mapping, exists := cm.Lookup(channel, channelUserID)
-	if !exists {
+	request := model.GetOpenClawBotIDRequest{
+		Channel:       channel,
+		ChannelUserID: channelUserID,
+	}
+
+	var response model.GetOpenClawBotIDResponse
+	if err := cm.request(cm.subjectPrefix+".openclaw.get_bot_id", request, &response); err != nil {
+		cm.log.Error("获取 OpenClaw Bot ID 失败", zap.Error(err))
 		return "", false
 	}
 
-	if mapping.OpenClawBotID == "" {
+	if !response.Found {
 		return "", false
 	}
 
-	return mapping.OpenClawBotID, true
+	return response.OpenClawBotID, true
 }
 
 // SetOpenClawBotID 设置用户的 OpenClaw Bot ID
 func (cm *ChannelMapper) SetOpenClawBotID(systemUserID, openclawBotID string) error {
-	cm.mu.Lock()
-	defer cm.mu.Unlock()
-
-	// 查找所有该 systemUserID 的映射
-	found := false
-	for key, mapping := range cm.mappings {
-		if mapping.SystemUserID == systemUserID {
-			mapping.OpenClawBotID = openclawBotID
-			mapping.UpdatedAt = time.Now()
-			cm.mappings[key] = mapping
-			found = true
-
-			// 更新缓存
-			if data, err := json.Marshal(mapping); err == nil {
-				cm.cache.Set(key, data)
-			}
-		}
+	request := model.SetOpenClawBotIDRequest{
+		SystemUserID:  systemUserID,
+		OpenClawBotID: openclawBotID,
 	}
 
-	if !found {
-		return fmt.Errorf("未找到 system_user_id: %s 的映射", systemUserID)
+	var response model.SetOpenClawBotIDResponse
+	if err := cm.request(cm.subjectPrefix+".openclaw.set_bot_id", request, &response); err != nil {
+		return fmt.Errorf("设置 OpenClaw Bot ID 失败: %w", err)
 	}
 
-	cm.log.Info("设置 OpenClaw Bot ID 成功",
-		zap.String("system_user_id", systemUserID),
-		zap.String("openclaw_bot_id", openclawBotID))
+	if !response.Success {
+		return fmt.Errorf("设置失败: %s", response.Message)
+	}
 
 	return nil
 }
