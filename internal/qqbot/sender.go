@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"time"
 
-	"yh-msg-gateway/internal/qqbot/model"
+	"github.com/risy007/yh-msg-gateway/internal/qqbot/model"
 	"github.com/tencent-connect/botgo/dto"
 	"go.uber.org/zap"
 )

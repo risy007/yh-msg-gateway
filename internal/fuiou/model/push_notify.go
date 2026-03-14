@@ -3,7 +3,7 @@ package fuiou
 import (
 	"encoding/json"
 	"fmt"
-	"yh-msg-gateway/internal/weixin"
+	"github.com/risy007/yh-msg-gateway/internal/weixin"
 	"reflect"
 	"strconv"
 	"strings"

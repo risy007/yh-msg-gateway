@@ -1,8 +1,8 @@
 package routes
 
 import (
-	"yh-msg-gateway/internal/feishu"
-	"yh-msg-gateway/internal/qqbot"
+	"github.com/risy007/yh-msg-gateway/internal/feishu"
+	"github.com/risy007/yh-msg-gateway/internal/qqbot"
 	"go.uber.org/fx"
 )
 

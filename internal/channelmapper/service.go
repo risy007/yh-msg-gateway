@@ -11,7 +11,7 @@ import (
 	"github.com/allegro/bigcache/v3"
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/micro"
-	"yh-msg-gateway/internal/channelmapper/model"
+	"github.com/risy007/yh-msg-gateway/internal/channelmapper/model"
 	"go.uber.org/fx"
 	"go.uber.org/zap"
 )

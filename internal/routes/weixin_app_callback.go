@@ -3,8 +3,8 @@ package routes
 import (
 	"github.com/labstack/echo/v4"
 	"github.com/risy007/kmyh-config"
-	"yh-msg-gateway/internal/httphandler"
-	"yh-msg-gateway/internal/weixin"
+	"github.com/risy007/yh-msg-gateway/internal/httphandler"
+	"github.com/risy007/yh-msg-gateway/internal/weixin"
 	"github.com/xen0n/go-workwx/v2"
 	"go.uber.org/fx"
 	"go.uber.org/zap"

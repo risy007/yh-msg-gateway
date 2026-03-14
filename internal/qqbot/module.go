@@ -4,7 +4,7 @@ import (
 	"fmt"
 
 	"github.com/risy007/kmyh-config"
-	"yh-msg-gateway/internal/openclaw"
+	"github.com/risy007/yh-msg-gateway/internal/openclaw"
 	"go.uber.org/fx"
 	"go.uber.org/zap"
 )

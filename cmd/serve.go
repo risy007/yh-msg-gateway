@@ -3,7 +3,7 @@ package cmd
 import (
 	"context"
 	"github.com/risy007/kmyh-config"
-	"yh-msg-gateway/internal"
+	"github.com/risy007/yh-msg-gateway/internal"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 	"go.uber.org/fx"

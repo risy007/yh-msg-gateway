@@ -1,4 +1,4 @@
-module yh-msg-gateway
+module github.com/risy007/yh-msg-gateway
 
 go 1.24.11
 

@@ -3,7 +3,7 @@ package echox
 import (
 	"net/http"
 
-	"yh-msg-gateway/errors"
+	"github.com/risy007/yh-msg-gateway/errors"
 
 	"github.com/labstack/echo/v4"
 )

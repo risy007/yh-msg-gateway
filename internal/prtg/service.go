@@ -7,7 +7,7 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/micro"
 	"github.com/risy007/kmyh-config"
-	"yh-msg-gateway/internal/weixin"
+	"github.com/risy007/yh-msg-gateway/internal/weixin"
 	"go.uber.org/fx"
 	"go.uber.org/zap"
 	"reflect"

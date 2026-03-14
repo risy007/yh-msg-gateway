@@ -8,7 +8,7 @@ import (
 	"github.com/go-resty/resty/v2"
 	"github.com/google/uuid"
 	"github.com/risy007/kmyh-config"
-	"yh-msg-gateway/internal/natsmq"
+	"github.com/risy007/yh-msg-gateway/internal/natsmq"
 	"github.com/xen0n/go-workwx/v2"
 	"go.uber.org/fx"
 	"go.uber.org/zap"

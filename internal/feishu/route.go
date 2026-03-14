@@ -6,7 +6,7 @@ import (
 
 	"github.com/labstack/echo/v4"
 	"github.com/risy007/kmyh-config"
-	"yh-msg-gateway/internal/httphandler"
+	"github.com/risy007/yh-msg-gateway/internal/httphandler"
 	"go.uber.org/fx"
 	"go.uber.org/zap"
 )

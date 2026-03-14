@@ -9,9 +9,9 @@ import (
 
 	"github.com/labstack/echo/v4"
 	"github.com/risy007/kmyh-config"
-	"yh-msg-gateway/internal/dify"
-	fuiouModel "yh-msg-gateway/internal/fuiou/model"
-	"yh-msg-gateway/utils"
+	"github.com/risy007/yh-msg-gateway/internal/dify"
+	fuiouModel "github.com/risy007/yh-msg-gateway/internal/fuiou/model"
+	"github.com/risy007/yh-msg-gateway/utils"
 	"go.uber.org/fx"
 	"go.uber.org/zap"
 	"net/http"

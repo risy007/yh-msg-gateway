@@ -8,7 +8,7 @@ import (
 	"time"
 
 	larkim "github.com/larksuite/oapi-sdk-go/v3/service/im/v1"
-	"yh-msg-gateway/internal/feishu/model"
+	"github.com/risy007/yh-msg-gateway/internal/feishu/model"
 	"go.uber.org/zap"
 )
 

@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 
 	"github.com/nats-io/nats.go/micro"
-	"yh-msg-gateway/internal/feishu/model"
+	"github.com/risy007/yh-msg-gateway/internal/feishu/model"
 	"go.uber.org/zap"
 )
 

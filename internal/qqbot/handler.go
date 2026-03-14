@@ -12,7 +12,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/risy007/kmyh-config"
-	"yh-msg-gateway/internal/qqbot/model"
+	"github.com/risy007/yh-msg-gateway/internal/qqbot/model"
 	"github.com/tencent-connect/botgo/dto"
 	"github.com/tencent-connect/botgo/event"
 	"go.uber.org/zap"

@@ -12,7 +12,7 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/micro"
 	"github.com/risy007/kmyh-config"
-	"yh-msg-gateway/utils"
+	"github.com/risy007/yh-msg-gateway/utils"
 	"github.com/xen0n/go-workwx/v2"
 	"go.uber.org/fx"
 	"go.uber.org/zap"

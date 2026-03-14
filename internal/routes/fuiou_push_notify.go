@@ -1,8 +1,8 @@
 package routes
 
 import (
-	"yh-msg-gateway/internal/fuiou"
-	"yh-msg-gateway/internal/httphandler"
+	"github.com/risy007/yh-msg-gateway/internal/fuiou"
+	"github.com/risy007/yh-msg-gateway/internal/httphandler"
 	"go.uber.org/fx"
 	"go.uber.org/zap"
 )

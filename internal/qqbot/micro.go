@@ -5,7 +5,7 @@ import (
 	"fmt"
 
 	"github.com/nats-io/nats.go/micro"
-	"yh-msg-gateway/internal/qqbot/model"
+	"github.com/risy007/yh-msg-gateway/internal/qqbot/model"
 	"go.uber.org/zap"
 )
 
