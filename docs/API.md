@@ -1,6 +1,10 @@
-# wx-gw 项目 API 文档
+# yh-msg-gateway 项目 API 文档
 
-wx-gw 是一个基于企业微信、NATS 和 AI 服务的综合网关平台，提供企业微信 API 封装、HTTP 回调处理、PRTG 告警集成、富友支付通知处理、Dify/Openclaw AI 服务集成等功能。
+yh-msg-gateway 是一个基于企业微信、NATS 和 AI 服务的综合网关平台，提供企业微信 API 封装、HTTP 回调处理、PRTG 告警集成、富友支付通知处理、Dify/Openclaw AI 服务集成等功能。
+
+**模块名称**: `github.com/risy007/yh-msg-gateway`
+
+**可执行文件**: `yh-msgw`
 
 ---
 
@@ -42,7 +46,7 @@ wx-gw 是一个基于企业微信、NATS 和 AI 服务的综合网关平台，�
 
 ## 项目概述
 
-**项目名称**: wx-gw (WeChat Gateway)  
+**项目名称**: yh-msg-gateway (消息网关)  
 **技术栈**: Go + Echo + NATS + Uber Fx  
 **主要功能**:
 1. 企业微信 API 封装和消息收发
@@ -59,7 +63,7 @@ wx-gw 是一个基于企业微信、NATS 和 AI 服务的综合网关平台，�
 ## 系统架构
 
 ```
-wx-gw
+yh-msg-gateway
 ├── HTTP Server (Echo)
 │   ├── /wxcallback       # 企业微信回调
 │   ├── /fuioy/push/notify # 富友支付回调（混淆路由）
@@ -659,6 +663,82 @@ req=%7B%22mchnt_cd%22%3A%22...%22%7D
 - **Subject**: `fuiou.notify`
 - **内容**: PushNotify JSON
 
+### 5. QQ Bot 消息
+- **Subject**: `qqbot.msg.rx` (可配置)
+- **内容**: QQRxMessage JSON
+
+### 6. 飞书消息
+- **Subject**: `feishu.msg.rx` (可配置)
+- **内容**: FeishuRxMessage JSON
+
+---
+
+## NATS Micro 服务 - QQ Bot
+
+**Subject 前缀**: `qqbot`
+
+QQ Bot 服务提供以下 NATS Micro 接口：
+
+| API | Subject | 请求参数 | 响应 |
+|-----|---------|----------|------|
+| 发送消息 | `qqbot.msg.send` | `QQTxMessage` | `{"code": 0, "message": "success"}` |
+| 发送 C2C 消息 | `qqbot.msg.send_c2c` | `{"user_id": "", "open_id": "", "content": "", "msg_id": ""}` | `{"code": 0, "message": "success"}` |
+| 发送群消息 | `qqbot.msg.send_group` | `{"user_id": "", "group_id": "", "content": "", "msg_id": ""}` | `{"code": 0, "message": "success"}` |
+| 发送频道消息 | `qqbot.msg.send_channel` | `{"user_id": "", "channel_id": "", "content": "", "msg_id": ""}` | `{"code": 0, "message": "success"}` |
+| 获取 Bot 信息 | `qqbot.bot.info` | 无 | `{"code": 0, "data": BotInfo}` |
+| 列出频道 | `qqbot.guild.list` | 无 | `{"code": 0, "data": []GuildInfo}` |
+| 列出子频道 | `qqbot.channel.list` | `{"guild_id": ""}` | `{"code": 0, "data": []ChannelInfo}` |
+| 列出成员 | `qqbot.member.list` | `{"guild_id": ""}` | `{"code": 0, "data": []MemberInfo}` |
+
+**QQTxMessage 结构**:
+```json
+{
+  "msg_type": "text|markdown|image|file",
+  "content": "消息内容",
+  "user_id": "用户ID",
+  "open_id": "OpenID",
+  "group_id": "群ID",
+  "channel_id": "频道ID",
+  "msg_id": "回复的消息ID",
+  "markdown": {
+    "content": "Markdown内容"
+  },
+  "image": {
+    "url": "图片URL"
+  },
+  "file": {
+    "url": "文件URL"
+  }
+}
+```
+
+---
+
+## NATS Micro 服务 - 飞书
+
+**Subject 前缀**: `feishu`
+
+飞书服务提供以下 NATS Micro 接口：
+
+| API | Subject | 请求参数 | 响应 |
+|-----|---------|----------|------|
+| 发送消息 | `feishu.msg.send` | `FeishuTxMessage` | `{"code": 0, "message": "success"}` |
+| 发送文本消息 | `feishu.msg.send_text` | `{"user_id": "", "receive_id": "", "text": ""}` | `{"code": 0, "message": "success"}` |
+| 发送 Markdown | `feishu.msg.send_markdown` | `{"user_id": "", "receive_id": "", "markdown": ""}` | `{"code": 0, "message": "success"}` |
+| 发送图片 | `feishu.msg.send_image` | `{"user_id": "", "receive_id": "", "image_key": ""}` | `{"code": 0, "message": "success"}` |
+| 发送文件 | `feishu.msg.send_file` | `{"user_id": "", "receive_id": "", "file_key": ""}` | `{"code": 0, "message": "success"}` |
+
+**FeishuTxMessage 结构**:
+```json
+{
+  "user_id": "配置中的用户ID",
+  "receive_id": "接收者ID",
+  "msg_type": "text|image|file|markdown|interactive",
+  "content": "消息内容",
+  "uuid": "可选UUID"
+}
+```
+
 ---
 
 ## 配置说明
@@ -1055,6 +1135,44 @@ ChannelMapper 是渠道用户映射公共服务，用于统一管理不同渠道
 
 ---
 
+## 构建与运行
+
+### 使用 Makefile
+
+项目提供了 Makefile 来简化构建过程：
+
+```bash
+# 编译项目（生成 yh-msgw 可执行文件）
+make build
+
+# 运行项目（先编译再执行）
+make run
+
+# 清理编译产物
+make clean
+
+# 整理 Go 模块依赖
+make mod
+
+# 运行测试
+make test
+```
+
+### 直接使用 Go 命令
+
+```bash
+# 编译
+go build -o yh-msgw .
+
+# 运行
+./yh-msgw
+
+# 或
+go run .
+```
+
+---
+
 ## 使用示例
 
 ### HTTP 请求示例
@@ -1087,6 +1205,7 @@ package main
 import (
     "encoding/json"
     "fmt"
+    "log"
     "time"
     
     "github.com/nats-io/nats.go"
@@ -1249,6 +1368,7 @@ ChannelMapper (internal/channelmapper/service.go)
 
 ---
 
-*文档生成时间: 2025-03-13*  
-*适用版本: wx-gw v1.0.0*  
-*最后更新: 2025-03-13*
+*文档生成时间: 2025-03-14*  
+*适用版本: yh-msg-gateway v1.0.0*  
+*最后更新: 2025-03-14*  
+*模块路径: github.com/risy007/yh-msg-gateway*
