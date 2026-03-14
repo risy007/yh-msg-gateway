@@ -1,0 +1,18 @@
+name: yh-gw
+env: dev
+fx_nolog: true
+
+etcd:
+  endpoints:
+    - 10.21.254.105:2379
+  username:
+  password:
+  dial_timeout: 5s
+  prefix: /configs
+
+logger:
+  level: debug
+  format: console
+  to_file: true
+  directory: ./logs
+  development: true
