@@ -1372,3 +1372,439 @@ ChannelMapper (internal/channelmapper/service.go)
 *适用版本: yh-msg-gateway v1.0.0*  
 *最后更新: 2025-03-14*  
 *模块路径: github.com/risy007/yh-msg-gateway*
+
+
+---
+
+## ChannelMapper 架构说明
+
+### 概述
+
+ChannelMapper 采用**客户端-服务端分离架构**，支持分布式部署和集中式用户映射管理。
+
+### 架构设计
+
+```
+┌─────────────────────────────────────────────────────────────┐
+│                    应用进程 (Application)                     │
+│  ┌──────────────────────┐      ┌──────────────────────────┐ │
+│  │   Client 客户端       │◀────▶│    Server 服务端          │ │
+│  │  (每个应用实例)        │      │   (可独立部署)            │ │
+│  ├──────────────────────┤      ├──────────────────────────┤ │
+│  │ • 无本地存储          │      │ • 内存存储 (mappings)     │ │
+│  │ • 通过 NATS 调用服务  │      │ • BigCache 缓存          │ │
+│  │ • 5秒超时             │      │ • NATS Micro 服务端点     │ │
+│  └──────────────────────┘      └──────────────────────────┘ │
+└─────────────────────────────────────────────────────────────┘
+                      │                    │
+                      └────────┬───────────┘
+                               │
+                               ▼
+                    ┌────────────────────┐
+                    │    NATS Server     │
+                    └────────────────────┘
+```
+
+### 服务端 (`internal/channelmapper/server/`)
+
+**功能**:
+- 集中式用户映射数据管理
+- 内存存储 + BigCache 缓存（30分钟TTL）
+- 提供 NATS Micro 服务接口
+
+**数据模型**:
+```go
+type UserMapping struct {
+    SystemUserID   string    // 系统唯一用户ID
+    Channel        string    // 渠道: weixin/qqbot/feishu
+    ChannelUserID  string    // 渠道用户ID
+    OpenClawBotID  string    // OpenClaw Bot ID
+    CreatedAt      time.Time
+    UpdatedAt      time.Time
+    Metadata       map[string]string
+}
+```
+
+**服务端端点**:
+
+| 端点 | 功能 | 请求 | 响应 |
+|------|------|------|------|
+| `channelmapper.user.lookup` | 查询用户映射 | `{"channel":"qq","channel_user_id":"xxx"}` | `{"found":true,"system_user_id":"xxx"}` |
+| `channelmapper.user.bind` | 绑定用户映射 | `{"system_user_id":"xxx","channel":"qq","channel_user_id":"xxx"}` | `{"success":true}` |
+| `channelmapper.user.unbind` | 解绑用户映射 | `{"channel":"qq","channel_user_id":"xxx"}` | `{"success":true}` |
+| `channelmapper.user.list` | 列出租户映射 | `{"system_user_id":"xxx","page":1}` | `{"total":10,"mappings":[]}` |
+| `channelmapper.user.get_or_create` | 获取或创建 | `{"channel":"qq","channel_user_id":"xxx"}` | `{"system_user_id":"xxx"}` |
+| `channelmapper.openclaw.get_bot_id` | 获取 Bot ID | `{"channel":"qq","channel_user_id":"xxx"}` | `{"found":true,"openclaw_bot_id":"xxx"}` |
+| `channelmapper.openclaw.set_bot_id` | 设置 Bot ID | `{"system_user_id":"xxx","openclaw_bot_id":"xxx"}` | `{"success":true}` |
+
+### 客户端 (`internal/channelmapper/`)
+
+**特点**:
+- 纯客户端，不存储任何数据
+- 所有操作通过 NATS 请求转发到服务端
+- API 接口与服务端保持一致
+
+**使用示例**:
+```go
+// 查询用户映射
+mapping, found := channelMapper.Lookup("qq", "user123")
+
+// 获取或创建系统用户ID
+systemUserID := channelMapper.GetOrCreateSystemUserID("qq", "user123")
+
+// 获取 OpenClaw Bot ID
+botID, found := channelMapper.GetOpenClawBotID("qq", "user123")
+```
+
+### 部署模式
+
+**模式1: 同进程部署（默认）**
+```
+应用进程
+  ├─ ChannelMapper Client
+  └─ ChannelMapper Server
+```
+- 客户端和服务端在同一个进程
+- 适合单实例部署
+
+**模式2: 分离部署（扩展）**
+```
+应用进程1          应用进程2          ChannelMapper Server
+  │                  │                   │
+  ├─ Client ────────┼─ Client ─────────▶│
+                    │                   │
+```
+- 服务端独立部署
+- 多个应用实例共享同一个服务端
+- 适合多实例分布式部署
+
+---
+
+## QQ Bot 多租户管理
+
+### 概述
+
+QQ Bot 服务支持**动态多租户管理**，可在运行时动态绑定、解绑、暂停/恢复租户，无需重启服务。
+
+### 租户生命周期
+
+```
+                bind (绑定)
+                   │
+                   ▼
+            ┌─────────────┐
+            │   Active    │◀──── resume (恢复)
+            │  (正常服务)  │
+            └──────┬──────┘
+                   │
+            pause (暂停)
+                   │
+                   ▼
+            ┌─────────────┐
+            │   Paused    │
+            │  (暂停服务)  │
+            └──────┬──────┘
+                   │
+            unbind (解绑)
+                   │
+                   ▼
+                 (删除)
+```
+
+### 租户状态
+
+| 状态 | 说明 | 可接收消息 |
+|------|------|-----------|
+| **Active** | 正常服务 | ✅ 是 |
+| **Paused** | 暂停服务（维护中） | ❌ 否，返回503 |
+| **Disabled** | 已禁用 | ❌ 否 |
+
+### 租户结构
+
+```go
+type Tenant struct {
+    UserID          string         // 租户ID
+    AppID           string         // QQ Bot AppID
+    AppSecret       string         // QQ Bot AppSecret
+    Token           string         // 回调验证Token
+    Status          TenantStatus   // active/paused/disabled
+    
+    // BotGo 客户端
+    API             openapi.OpenAPI
+    TokenSource     oauth2.TokenSource
+    
+    // 生命周期控制（独立Token刷新）
+    ctx             context.Context
+    cancelFunc      context.CancelFunc
+    
+    // 路由信息
+    routePath       string
+    routeRegistered bool
+}
+```
+
+### NATS Micro 服务端点
+
+#### 1. 绑定租户
+
+**Subject**: `qqbot.tenant.bind`
+
+**功能**: 动态添加新租户，自动注册 HTTP 路由和启动 Token 刷新
+
+**请求**:
+```json
+{
+  "user_id": "tenant001",
+  "app_id": "102456789",
+  "app_secret": "your-app-secret",
+  "token": "your-token",
+  "enabled": true
+}
+```
+
+**响应**:
+```json
+{
+  "success": true,
+  "user_id": "tenant001",
+  "route_path": "/qqbot/tenant001",
+  "created_at": "2024-03-14T11:20:00Z"
+}
+```
+
+**示例**:
+```bash
+nats req qqbot.tenant.bind '{
+  "user_id": "new_tenant",
+  "app_id": "102456789",
+  "app_secret": "xxx",
+  "token": "xxx"
+}'
+```
+
+#### 2. 解绑租户
+
+**Subject**: `qqbot.tenant.unbind`
+
+**功能**: 移除租户，停止 Token 刷新，注销 HTTP 路由
+
+**请求**:
+```json
+{
+  "user_id": "tenant001"
+}
+```
+
+**响应**:
+```json
+{
+  "success": true
+}
+```
+
+#### 3. 暂停租户
+
+**Subject**: `qqbot.tenant.pause`
+
+**功能**: 暂停服务，不接收消息，但不解绑
+
+**请求**:
+```json
+{
+  "user_id": "tenant001",
+  "reason": "系统维护中"
+}
+```
+
+**响应**:
+```json
+{
+  "success": true,
+  "paused_at": "2024-03-14T12:00:00Z"
+}
+```
+
+**效果**:
+- HTTP 请求返回 `503 Service Unavailable`
+- 消息被拒绝，日志记录原因
+
+#### 4. 恢复租户
+
+**Subject**: `qqbot.tenant.resume`
+
+**功能**: 恢复暂停的租户服务
+
+**请求**:
+```json
+{
+  "user_id": "tenant001"
+}
+```
+
+**响应**:
+```json
+{
+  "success": true,
+  "resumed_at": "2024-03-14T12:30:00Z"
+}
+```
+
+#### 5. 查询租户状态
+
+**Subject**: `qqbot.tenant.status`
+
+**功能**: 获取租户的详细状态信息
+
+**请求**:
+```json
+{
+  "user_id": "tenant001"
+}
+```
+
+**响应**:
+```json
+{
+  "success": true,
+  "user_id": "tenant001",
+  "status": "active",
+  "enabled": true,
+  "created_at": "2024-03-14T11:20:00Z",
+  "updated_at": "2024-03-14T12:30:00Z",
+  "route_path": "/qqbot/tenant001",
+  "can_receive_msg": true
+}
+```
+
+#### 6. 列出租户
+
+**Subject**: `qqbot.tenant.list`
+
+**功能**: 获取所有租户列表和统计信息
+
+**请求**: `{}` (空对象)
+
+**响应**:
+```json
+{
+  "success": true,
+  "total": 3,
+  "active_count": 2,
+  "paused_count": 1,
+  "tenants": [
+    {
+      "user_id": "tenant001",
+      "app_id": "102456789",
+      "status": "active",
+      "enabled": true,
+      "route_path": "/qqbot/tenant001",
+      "can_receive_msg": true
+    },
+    {
+      "user_id": "tenant002",
+      "app_id": "102987654",
+      "status": "paused",
+      "enabled": true,
+      "route_path": "/qqbot/tenant002",
+      "can_receive_msg": false,
+      "paused_reason": "系统维护中"
+    }
+  ]
+}
+```
+
+### HTTP 路由动态管理
+
+**绑定后自动生成路由**:
+```
+绑定租户: tenant001
+生成路由: POST /qqbot/tenant001
+
+绑定租户: tenant002
+生成路由: POST /qqbot/tenant002
+```
+
+**QQ 平台配置**:
+每个租户需要在 QQ 开放平台配置对应的 Webhook URL:
+```
+https://your-server.com/qqbot/tenant001
+https://your-server.com/qqbot/tenant002
+```
+
+### Token 刷新机制
+
+**独立生命周期**:
+```go
+// 为每个租户创建独立 context
+tenantCtx, cancel := context.WithCancel(s.ctx)
+
+// 启动独立的 Token 刷新协程
+token.StartRefreshAccessToken(tenantCtx, tokenSource)
+
+// 解绑时调用 cancel，停止该租户的 Token 刷新
+cancel()
+```
+
+**优势**:
+- ✅ 租户 A 的 Token 刷新不影响租户 B
+- ✅ 解绑租户立即停止其 Token 刷新协程
+- ✅ 避免内存泄漏和无效刷新
+
+### 完整使用流程
+
+#### 场景: 为新客户绑定 QQ Bot
+
+```bash
+# 1. 绑定租户
+nats req qqbot.tenant.bind '{
+  "user_id": "customer_a",
+  "app_id": "102456789",
+  "app_secret": "secret_a",
+  "token": "token_a"
+}'
+
+# 2. 查看状态
+nats req qqbot.tenant.status '{"user_id":"customer_a"}'
+
+# 3. 在 QQ 开放平台配置 Webhook
+# URL: https://your-server.com/qqbot/customer_a
+
+# 4. 开始使用...
+
+# 5. 需要维护时暂停
+nats req qqbot.tenant.pause '{
+  "user_id": "customer_a",
+  "reason": "系统升级维护"
+}'
+
+# 6. 维护完成恢复
+nats req qqbot.tenant.resume '{"user_id":"customer_a"}'
+
+# 7. 客户退订时解绑
+nats req qqbot.tenant.unbind '{"user_id":"customer_a"}'
+```
+
+### 配置文件热更新
+
+**支持静态配置 + 动态绑定**:
+```yaml
+# config.yaml (静态配置)
+qqbot:
+  enabled: true
+  users:
+    - user_id: admin
+      app_id: xxx
+      app_secret: xxx
+```
+
+**配置变更时**:
+1. 加载静态配置的租户
+2. 保留动态绑定的租户
+3. 移除配置中删除的租户
+
+---
+
+*文档生成时间: 2025-03-14*  
+*适用版本: yh-msg-gateway v1.1.0*  
+*最后更新: 2025-03-14*  
+*模块路径: github.com/risy007/yh-msg-gateway*
